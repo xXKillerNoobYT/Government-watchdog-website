@@ -1,5 +1,8 @@
 /** Alpine agenda board from a committed Municode HTML snapshot (issue #295). */
 import parsedAgenda from '../fixtures/municode/alpine-town-council-2026-10-06.parsed.json';
+import minutesRecord from '../fixtures/municode/alpine-town-council-2026-10-06.minutes-additions.json';
+import { reviewedMinutesAdditions } from '../data/reviewed-minutes-additions';
+import type { ReviewedMinutesAddition } from '../data/reviewed-minutes-additions';
 import type { MunicodeAgenda } from '../types/municode-agenda';
 import { safeExternalHref } from '../data/web-safe';
 import { kanbanBoard } from './kanban';
@@ -16,6 +19,7 @@ export const MUNICODE_SNAPSHOT_PAGE_NOTICE =
 export interface AlpineAgendaMunicodeOptions {
   access?: string;
   source?: string;
+  minutesAdditions?: unknown;
 }
 
 const STYLE = `${GW_TOKENS}
@@ -50,9 +54,39 @@ function ensureStyle(): void {
   document.head.append(el('style', { id: 'gw-alpine-agenda-style' }, [STYLE]));
 }
 
-function buildLanes() {
+function minutesSourceAction(addition: ReviewedMinutesAddition, page: number, label: string): HTMLElement {
+  return el('a', {
+    class: 'gw-kanban-open',
+    'data-test': 'kanban-card-minutes-source',
+    href: `${addition.evidence.url}#page=${page}`,
+    target: '_blank',
+    rel: 'noopener noreferrer',
+  }, [label]);
+}
+
+function buildLanes(input: unknown) {
   const agenda = parsedAgenda as MunicodeAgenda;
-  return { agenda, lanes: mapMunicodeAgendaToKanbanLanes(agenda) };
+  const lanes = mapMunicodeAgendaToKanbanLanes(agenda);
+  const result = reviewedMinutesAdditions(input, agenda);
+  const additions = result.status === 'accepted' ? result.additions : [];
+  const hearing = lanes.find((lane) => lane.id === 'hearing')!;
+  for (const addition of additions) {
+    hearing.cards.push({
+      id: addition.id,
+      title: addition.caption,
+      level: 'town',
+      board: `${addition.meeting.municipality} ${addition.meeting.body}`,
+      area: `${addition.sectionNumber}(${addition.letter})`,
+      when: addition.meeting.date,
+      flags: ['Added at meeting', 'Official minutes: caption and addition source-reviewed only'],
+      actions: [
+        minutesSourceAction(addition, addition.evidence.captionPage, `Official minutes, page ${addition.evidence.captionPage}`),
+        ...addition.evidence.additionPages.map((page) =>
+          minutesSourceAction(addition, page, `Addition record, page ${page}`)),
+      ],
+    });
+  }
+  return { agenda, lanes, additions, result };
 }
 
 export function renderAlpineAgendaMunicode(
@@ -71,13 +105,16 @@ export function renderAlpineAgendaMunicode(
     return;
   }
 
-  const { agenda, lanes } = buildLanes();
+  const { agenda, lanes, additions, result } = buildLanes(
+    options.minutesAdditions === undefined ? minutesRecord : options.minutesAdditions,
+  );
+  const mixed = additions.length > 0;
   root.className = 'gw-alpine-agenda';
   const page = el('section', {
     'data-test': 'alpine-agenda-kanban-page',
-    'data-origin': 'municode-snapshot',
-    'data-binding': SOURCE_SNAPSHOT_BINDING,
-    'data-information-class': SOURCE_SNAPSHOT_INFORMATION_CLASS,
+    'data-origin': mixed ? 'agenda-and-minutes' : 'municode-snapshot',
+    'data-binding': mixed ? 'source_snapshot_and_reviewed_minutes_additions' : SOURCE_SNAPSHOT_BINDING,
+    'data-information-class': mixed ? 'mixed-source' : SOURCE_SNAPSHOT_INFORMATION_CLASS,
   });
 
   const metaParts = [
@@ -91,11 +128,13 @@ export function renderAlpineAgendaMunicode(
       class: 'gw-alpine-agenda-banner',
       role: 'status',
       'data-test': 'alpine-agenda-municode-banner',
-    }, [MUNICODE_SNAPSHOT_PAGE_NOTICE]),
+    }, [mixed
+      ? `${MUNICODE_SNAPSHOT_PAGE_NOTICE}. Added-at-meeting cards are separately source-reviewed from official minutes for caption and addition only; not a live or publication-approved projection.`
+      : MUNICODE_SNAPSHOT_PAGE_NOTICE]),
     el('header', { class: 'gw-alpine-agenda-head' }, [
       el('h1', {}, ['Alpine agenda lifecycle']),
       el('p', {}, [
-        'Posted → Packet → Hearing → Voted. Cards are parsed from a committed Municode HTML capture only; hearing and voted stages stay empty until minutes and outcomes exist in a reviewed projection.',
+        'Posted → Packet → Hearing → Voted. Posted and packet cards retain the unreviewed Municode agenda snapshot. Separately labeled additions use source-reviewed official minutes. No vote or outcome is inferred; the voted stage stays empty.',
       ]),
       el('p', { class: 'gw-alpine-agenda-meta', 'data-test': 'alpine-agenda-municode-meta' }, [metaParts.join(' · ')]),
     ]),
@@ -108,9 +147,31 @@ export function renderAlpineAgendaMunicode(
     }, [agenda.gaps.join(' ')]));
   }
 
+  if (result.status === 'unavailable') {
+    page.append(el('p', {
+      role: 'status',
+      'data-test': 'alpine-agenda-minutes-gap',
+    }, [`Minutes additions unavailable. ${result.reason} The posted agenda is unchanged.`]));
+  }
+
+  const additionsById = new Map(additions.map((addition) => [addition.id, addition]));
   const board = kanbanBoard(lanes, 'Alpine agenda lifecycle');
   board.querySelectorAll('[data-test="kanban-card"]')
     .forEach((card) => {
+      const addition = additionsById.get(card.getAttribute('data-card-id') ?? '');
+      if (addition) {
+        card.setAttribute('data-origin', 'official-minutes-addition');
+        card.setAttribute('data-binding', 'reviewed_minutes_addition');
+        card.setAttribute('data-information-class', 'source-reviewed-minutes');
+        card.setAttribute('data-source-url', addition.evidence.url);
+        card.setAttribute('data-source-sha256', addition.evidence.sha256);
+        card.setAttribute('data-caption-page', String(addition.evidence.captionPage));
+        card.setAttribute('data-addition-pages', addition.evidence.additionPages.join(','));
+        card.setAttribute('data-review-run', addition.evidence.review.runId);
+        card.setAttribute('data-reviewer', addition.evidence.review.reviewer);
+        card.setAttribute('data-review-scope', addition.evidence.review.scope);
+        return;
+      }
       card.setAttribute('data-origin', 'municode-snapshot');
       card.setAttribute('data-binding', SOURCE_SNAPSHOT_BINDING);
       card.setAttribute('data-information-class', SOURCE_SNAPSHOT_INFORMATION_CLASS);
