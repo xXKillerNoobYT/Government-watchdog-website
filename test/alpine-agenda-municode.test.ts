@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import minutesRecord from '../src/fixtures/municode/alpine-town-council-2026-10-06.minutes-additions.json';
 import { renderAlpineAgendaMunicode } from '../src/ui/alpine-agenda-municode';
 import {
@@ -79,12 +79,6 @@ describe('Alpine agenda Municode source snapshot (SS)', () => {
   });
 });
 
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
-});
-
 const admitted = { access: 'reviewer_internal', source: 'municode' };
 const additionSelector = '[data-card-id="minutes-ALPINEWY-1bf1656cb32b4ee58f6a3e7d8a496a7f-2026-10-06-s10-d"]';
 
@@ -158,36 +152,4 @@ it.each([{}, { access: 'public', source: 'municode' }, { access: 'denied', sourc
   renderAlpineAgendaMunicode(root, options);
   expect(root.querySelectorAll('[data-test="kanban-card"]')).toHaveLength(0);
   expect(root.querySelector('[data-test="alpine-agenda-kanban-unavailable"]')?.textContent).toContain('Reviewer-internal access');
-});
-
-it('uses the existing application route and keeps explicit source ahead of sticky design preview', async () => {
-  vi.resetModules();
-  root.id = 'app';
-  const storage = () => {
-    const values = new Map<string, string>();
-    return { get length() { return values.size; }, clear: () => values.clear(),
-      getItem: (key: string) => values.get(key) ?? null,
-      key: (index: number) => [...values.keys()][index] ?? null,
-      removeItem: (key: string) => { values.delete(key); },
-      setItem: (key: string, value: string) => { values.set(key, String(value)); } };
-  };
-  vi.stubGlobal('localStorage', storage());
-  vi.stubGlobal('sessionStorage', storage());
-  vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('No live transport in this test'))));
-  const changeRoute = (route: string) => {
-    window.history.replaceState(null, '', `/#${route}`);
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
-  };
-  window.history.replaceState(null, '', '/#/alpine-agenda?reviewer=1&source=municode&demo=design');
-  await import('../src/main');
-  expect(root.querySelectorAll('[data-test="kanban-card"]')).toHaveLength(15);
-  expect(root.querySelector(additionSelector)?.textContent).toContain('Added at meeting');
-  expect(root.querySelector('[data-test="alpine-agenda-kanban-banner"]')).toBeNull();
-  changeRoute('/alpine-agenda?reviewer=1&source=municode&access=public&demo=design');
-  expect(root.querySelectorAll('[data-test="kanban-card"]')).toHaveLength(0);
-  changeRoute('/alpine-agenda?reviewer=1');
-  expect(root.querySelector(additionSelector)).toBeNull();
-  sessionStorage.clear();
-  changeRoute('/alpine-agenda?source=municode');
-  expect(root.querySelectorAll('[data-test="kanban-card"]')).toHaveLength(0);
 });

@@ -470,14 +470,50 @@ describe('MOTY design-handoff route integration', () => {
 
     const app = document.querySelector('#app')!;
     const page = app.querySelector('[data-test="alpine-agenda-kanban-page"]');
-    expect(page?.getAttribute('data-origin')).toBe('municode-snapshot');
-    expect(page?.getAttribute('data-information-class')).toBe('SS');
+    expect(page?.getAttribute('data-origin')).toBe('agenda-and-minutes');
+    expect(page?.getAttribute('data-information-class')).toBe('mixed-source');
+    const snapshotCards = [...app.querySelectorAll('[data-test="kanban-card"][data-origin="municode-snapshot"]')];
+    expect(snapshotCards).toHaveLength(14);
+    for (const card of snapshotCards) {
+      expect(card.getAttribute('data-information-class')).toBe('SS');
+      expect(card.getAttribute('data-binding')).toBe('source-snapshot');
+      expect(card.querySelector('[data-test="kanban-card-source"]')?.getAttribute('href'))
+        .toBe('https://meetings.municode.com/adaHtmlDocument/index?cc=ALPINEWY&me=1bf1656cb32b4ee58f6a3e7d8a496a7f&ip=True');
+    }
+    const minutesCards = [...app.querySelectorAll('[data-test="kanban-card"][data-origin="official-minutes-addition"]')];
+    expect(minutesCards).toHaveLength(1);
+    expect(minutesCards[0].getAttribute('data-information-class')).toBe('source-reviewed-minutes');
+    expect(minutesCards[0].getAttribute('data-binding')).toBe('reviewed_minutes_addition');
+    expect(minutesCards[0].textContent).toContain('Added at meeting');
+    expect(app.querySelectorAll('[data-test="kanban-card"]')).toHaveLength(15);
     expect(app.querySelector('[data-test="alpine-agenda-municode-banner"]')).not.toBeNull();
     expect(app.querySelector('[data-test="alpine-agenda-kanban-banner"]')).toBeNull();
     expect(app.querySelector('[data-origin="synthetic-design-fixture"]')).toBeNull();
     expect(app.querySelector('[data-card-id="alpine-fx-voted-1"]')).toBeNull();
     expect(app.querySelector('[data-test="shell-origin-banner"]')).toBeNull();
     expect(app.querySelector('[data-test="shell-alerts-badge"]')).toBeNull();
+  });
+
+  it('keeps minutes additions inside the explicit source route and reviewer gate', async () => {
+    window.location.hash = '#/alpine-agenda?reviewer=1&source=municode&demo=design';
+    await import('../src/main');
+
+    const app = document.querySelector('#app')!;
+    const additionSelector = '[data-card-id="minutes-ALPINEWY-1bf1656cb32b4ee58f6a3e7d8a496a7f-2026-10-06-s10-d"]';
+    const changeRoute = (route: string) => {
+      window.history.replaceState(null, '', `/#${route}`);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    };
+    expect(app.querySelectorAll('[data-test="kanban-card"]')).toHaveLength(15);
+    expect(app.querySelector(additionSelector)?.textContent).toContain('Added at meeting');
+    expect(app.querySelector('[data-test="alpine-agenda-kanban-banner"]')).toBeNull();
+    changeRoute('/alpine-agenda?reviewer=1&source=municode&access=public&demo=design');
+    expect(app.querySelectorAll('[data-test="kanban-card"]')).toHaveLength(0);
+    changeRoute('/alpine-agenda?reviewer=1');
+    expect(app.querySelector(additionSelector)).toBeNull();
+    sessionStorage.clear();
+    changeRoute('/alpine-agenda?source=municode');
+    expect(app.querySelectorAll('[data-test="kanban-card"]')).toHaveLength(0);
   });
 
   it('keeps the alpine-agenda design fixture when no municode source is requested', async () => {
