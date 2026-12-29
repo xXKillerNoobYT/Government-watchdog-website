@@ -20,7 +20,7 @@
 #   6. Exit non-zero on any failure; print the artifact manifest as the run record.
 #
 # Config (env, all optional):
-#   GW_BACKEND_CHECKOUT  backend checkout at (or past) $(cat BACKEND_REF); auto-detected
+#   GW_BACKEND_CHECKOUT  clean backend checkout exactly at BACKEND_REF; auto-detected
 #   GW_REGISTRY_DB       DB the lanes are projected from (read-only); default <checkout>/Database/gov_watchdog.db
 #   GW_SERVICE_PORT      loopback service port (default: a free port)
 #   GW_PREVIEW_PORT      vite preview port (default 4173)
@@ -31,10 +31,31 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 PY="${PYTHON:-python3}"
-PIN="$(tr -d '[:space:]' < BACKEND_REF)"
+PIN="$(cat BACKEND_REF 2>/dev/null)" || { echo '[e2e] FAIL: BACKEND_REF unavailable' >&2; exit 1; }
+PIN="${PIN%$'\r'}"
 
 say()  { printf '\n\033[1m[e2e] %s\033[0m\n' "$*"; }
 fail() { printf '\n\033[31m[e2e] FAIL: %s\033[0m\n' "$*" >&2; exit 1; }
+
+PREFLIGHT_ONLY=0
+if [ "$#" -gt 0 ]; then
+  [ "$#" -eq 1 ] && [ "$1" = "--preflight-only" ] || fail "unsupported arguments"
+  PREFLIGHT_ONLY=1
+fi
+[[ "$PIN" =~ ^[0-9a-f]{40}$ ]] || fail "BACKEND_REF must be a full immutable commit SHA"
+
+verify_clean_root() {
+  local source="$1" role="$2" top status
+  top="$(git -C "$source" rev-parse --show-toplevel 2>/dev/null)" || fail "$role source is not a Git checkout"
+  top="$(cd "$top" 2>/dev/null && pwd -P)" || fail "$role source root unavailable"
+  [ "$top" = "$source" ] || fail "$role source must be its repository root"
+  status="$(git --no-optional-locks -C "$source" status --porcelain=v1 --untracked-files=all 2>/dev/null)" \
+    || fail "$role source status unavailable"
+  [ -z "$status" ] || fail "$role release source is dirty"
+}
+ROOT="$(pwd -P)"
+verify_clean_root "$ROOT" website
+WEBSITE_SHA="$(git -C "$ROOT" rev-parse --verify HEAD^{commit} 2>/dev/null)" || fail "website commit unavailable"
 
 # --- locate a backend checkout with the pinned builder ----------------------
 BACKEND="${GW_BACKEND_CHECKOUT:-}"
@@ -50,8 +71,15 @@ if [ -z "$BACKEND" ]; then
 fi
 [ -n "$BACKEND" ] && [ -f "$BACKEND/scripts/export_web_artifact.py" ] \
   || fail "no backend checkout with scripts/export_web_artifact.py — set GW_BACKEND_CHECKOUT to a checkout at ref $PIN"
+BACKEND="$(cd "$BACKEND" 2>/dev/null && pwd -P)" || fail "backend source root unavailable"
+verify_clean_root "$BACKEND" backend
+BACKEND_SHA="$(git -C "$BACKEND" rev-parse --verify HEAD^{commit} 2>/dev/null)" || fail "backend commit unavailable"
+[ "$BACKEND_SHA" = "$PIN" ] || fail "backend commit mismatch: expected=$PIN actual=$BACKEND_SHA"
+printf '[e2e] PREFLIGHT_PASS website_sha=%s backend_sha=%s; integration=NOT_RUN\n' "$WEBSITE_SHA" "$BACKEND_SHA"
+[ "$PREFLIGHT_ONLY" = "0" ] || exit 0
+
 REGISTRY_DB="${GW_REGISTRY_DB:-$BACKEND/Database/gov_watchdog.db}"
-[ -f "$REGISTRY_DB" ] || fail "registry DB not found at $REGISTRY_DB (set GW_REGISTRY_DB)"
+[ -f "$REGISTRY_DB" ] || fail "registry DB not found at configured location (set GW_REGISTRY_DB)"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/gov1527-e2e.XXXXXX")"
 SERVICE_DB="$WORK/e2e-service.db"
@@ -80,7 +108,7 @@ pip install -q --disable-pip-version-check argon2-cffi pytest >/dev/null 2>&1 \
   || say "warning: could not install argon2-cffi/pytest (offline?) — continuing; some legs may fail"
 
 # --- step 1: build + deny-list-test + stage the artifact --------------------
-say "1/6 build artifact from local:$BACKEND (registry DB read-only) + verify + stage"
+say "1/6 build artifact from verified backend $BACKEND_SHA (registry DB read-only) + verify + stage"
 BACKEND_REF="local:$BACKEND" GW_DEMO_DB="$REGISTRY_DB" node scripts/fetch-artifact.mjs
 
 say "1b/6 run the §2 deny-list / service tests against the pinned backend"
