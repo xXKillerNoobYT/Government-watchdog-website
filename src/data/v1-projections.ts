@@ -22,12 +22,12 @@
  *    findRawPathLeaksInText}) and the unwrapped `data` through the appropriate
  *    web-safe walk (defence in depth over the backend's own transport sweep).
  *  - It NEVER recomputes trust, rounds a count, invents a row, or synthesizes
- *    freshness. It returns the served `data` verbatim and the envelope's
- *    `sourceFreshness` map as-is so the UI can render its absence as a Designed
- *    Gap rather than a fabricated value.
+ *    freshness. The `sourceFreshness` map passes through unchanged. On agenda
+ *    cards, a null order is decoded as absent.
  *  - It fails CLOSED: any non-200, a bad envelope, a raw-path leak, or a
  *    validation failure throws a {@link ReviewerRequestError}; the caller renders
- *    its existing gated / gap states, never partial civic data.
+ *    its existing gated / gap states, never partial civic data. Pass the current
+ *    reviewer admission signal to cancel reads when the route or session changes.
  *
  * The reversible env flip {@link useServedProjections} selects this served path
  * over the checked-in `src/fixtures/*.json`. It defaults to the fixture path this
@@ -51,9 +51,8 @@ import {
 type EnvLike = Record<string, unknown>;
 
 /**
- * The closed set of data-origin values the website contract recognizes. Mirrors
- * `scripts/view_api.py:ORIGINS` exactly — an `origin` outside this set is a
- * contract violation, not a value to display.
+ * Data provenance labels defined by `scripts/view_api.py:ORIGINS`. Served
+ * reviewer views accept only the reviewed origins in {@link ProjectionEnvelope}.
  */
 export const PROJECTION_ORIGINS = [
   'live',
@@ -73,14 +72,14 @@ export const PROJECTION_SCOPE = 'alpine';
  * slice — its absence renders as a Designed Gap, never invented freshness).
  */
 export interface ProjectionEnvelope {
-  scope: string;
-  access: string;
-  origin: ProjectionOrigin;
+  scope: typeof PROJECTION_SCOPE;
+  access: 'approved';
+  origin: 'live' | 'reviewed_snapshot';
   generatedAt: string;
   sourceFreshness: Record<string, unknown>;
 }
 
-/** A validated projection: the verbatim served `data` plus its envelope. */
+/** A validated projection and its server-supplied envelope. */
 export interface ProjectionResult<T> {
   data: T;
   envelope: ProjectionEnvelope;
@@ -90,6 +89,8 @@ export interface ProjectionResult<T> {
 export interface ProjectionOptions {
   /** Injectable fetch (tests / non-browser runtimes). */
   fetchImpl?: typeof fetch;
+  /** Cancellation for the current reviewer admission. */
+  signal?: AbortSignal;
   /** Session bearer for the gated lane; absent → the service answers 403. */
   token?: string;
   /** Root-relative base override (tests). Production uses {@link v1Base}. */
@@ -153,10 +154,6 @@ export function hasSourceFreshness(envelope: ProjectionEnvelope): boolean {
   return Object.keys(envelope.sourceFreshness).length > 0;
 }
 
-function isProjectionOrigin(value: unknown): value is ProjectionOrigin {
-  return typeof value === 'string' && (PROJECTION_ORIGINS as readonly string[]).includes(value);
-}
-
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -195,10 +192,8 @@ function authHeaders(opts: ProjectionOptions): Record<string, string> {
 }
 
 /**
- * Validate the mandatory envelope and unwrap the verbatim `data`. Throws
- * (fail-closed) on any deviation from the GOV-1817 contract: a smuggled or
- * caller-chosen origin, a wrong scope or projection name, a non-object freshness
- * map, or a missing `data` slot are all bugs, not values to render.
+ * Unwrap an approved Alpine envelope with reviewed provenance. The origin
+ * describes the data and does not determine the request destination.
  */
 function unwrapEnvelope(body: unknown, expectedProjection: string): { data: unknown; envelope: ProjectionEnvelope } {
   if (!isPlainObject(body)) {
@@ -207,11 +202,11 @@ function unwrapEnvelope(body: unknown, expectedProjection: string): { data: unkn
   if (body.scope !== PROJECTION_SCOPE) {
     throw new ReviewerRequestError('invalid', `projection scope ${JSON.stringify(body.scope)} is not ${PROJECTION_SCOPE}`);
   }
-  if (typeof body.access !== 'string' || body.access.trim() === '') {
-    throw new ReviewerRequestError('invalid', 'projection envelope is missing a resolved access tier');
+  if (body.access !== 'approved') {
+    throw new ReviewerRequestError('invalid', 'projection envelope requires approved access');
   }
-  if (!isProjectionOrigin(body.origin)) {
-    throw new ReviewerRequestError('invalid', `projection origin ${JSON.stringify(body.origin)} is not a recognized data-origin`);
+  if (body.origin !== 'live' && body.origin !== 'reviewed_snapshot') {
+    throw new ReviewerRequestError('invalid', 'projection envelope requires reviewed data provenance');
   }
   if (typeof body.generatedAt !== 'string' || body.generatedAt.trim() === '') {
     throw new ReviewerRequestError('invalid', 'projection envelope is missing generatedAt');
@@ -235,12 +230,34 @@ function unwrapEnvelope(body: unknown, expectedProjection: string): { data: unkn
   return { data: body.data, envelope };
 }
 
+function decodeAgendaBoard(data: unknown): AgendaBoard {
+  if (!isPlainObject(data) || !Array.isArray(data.lanes)) {
+    throw new ReviewerRequestError('invalid', 'agenda board requires lanes');
+  }
+  for (const lane of data.lanes) {
+    if (!isPlainObject(lane) || !Array.isArray(lane.cards)) {
+      throw new ReviewerRequestError('invalid', 'agenda lane requires cards');
+    }
+    for (const card of lane.cards) {
+      if (!isPlainObject(card)) {
+        throw new ReviewerRequestError('invalid', 'agenda card must be an object');
+      }
+      const order = card.itemOrder;
+      if (order === null) {
+        delete card.itemOrder;
+      } else if (order !== undefined && (typeof order !== 'number' || !Number.isSafeInteger(order))) {
+        throw new ReviewerRequestError('invalid', 'agenda itemOrder must be a safe integer');
+      }
+    }
+  }
+  return assertWebSafe(data as unknown as AgendaBoard);
+}
+
 /**
  * GET `<base>/<route>` and return the validated projection. `expectedProjection`
- * is the backend's `Projection.name`; `validateData` is the web-safe walk for the
- * unwrapped body (route-aware — the digest exempts `/alpine/` links). Non-200
- * fails closed: 401/403 (the constant gate denial) → `denied`, otherwise
- * `unavailable`.
+ * is the backend's `Projection.name`. `validateData` checks and decodes the
+ * unwrapped body. Responses other than HTTP 200 fail closed. HTTP 401/403 map
+ * to `denied` and all other statuses map to `unavailable`.
  */
 async function fetchProjection<T>(
   route: string,
@@ -248,28 +265,39 @@ async function fetchProjection<T>(
   validateData: (data: unknown) => T,
   opts: ProjectionOptions = {},
 ): Promise<ProjectionResult<T>> {
+  const { signal } = opts;
+  const cancellationError = () => new ReviewerRequestError('unavailable', 'projection request cancelled');
+  if (signal?.aborted) throw cancellationError();
+
   const base = safeV1Base(opts.base ?? v1Base());
   const bodyLimitBytes = bodyLimitFor(opts);
   const timeoutMs = timeoutFor(opts);
   const fetchImpl = resolveFetch(opts);
 
   const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      reject(new ReviewerRequestError('unavailable', `projection request timed out after ${timeoutMs}ms`));
-    }, timeoutMs);
+  let interrupt!: (error: ReviewerRequestError) => void;
+  const interruption = new Promise<never>((_, reject) => {
+    interrupt = (error) => {
+      reject(error);
+      controller.abort(error);
+    };
   });
+  const cancel = () => interrupt(cancellationError());
+  signal?.addEventListener('abort', cancel, { once: true });
+  const timer = setTimeout(() => {
+    interrupt(new ReviewerRequestError('unavailable', `projection request timed out after ${timeoutMs}ms`));
+  }, timeoutMs);
 
   const request = (async (): Promise<ProjectionResult<T>> => {
     const res = await fetchImpl(`${base}/${route}`, {
       credentials: 'same-origin',
       headers: authHeaders(opts),
+      mode: 'same-origin',
       redirect: 'error',
       signal: controller.signal,
     });
-    if (!res.ok) {
+    controller.signal.throwIfAborted();
+    if (res.status !== 200) {
       const kind: ReviewerRequestFailureKind =
         res.status === 401 || res.status === 403 ? 'denied' : 'unavailable';
       throw new ReviewerRequestError(
@@ -285,6 +313,7 @@ async function fetchProjection<T>(
     }
 
     const text = await res.text();
+    controller.signal.throwIfAborted();
     if (new TextEncoder().encode(text).byteLength > bodyLimitBytes) {
       throw new ReviewerRequestError('invalid', 'projection response body is too large');
     }
@@ -316,12 +345,15 @@ async function fetchProjection<T>(
   })();
 
   try {
-    return await Promise.race([request, timeout]);
+    const result = await Promise.race([request, interruption]);
+    controller.signal.throwIfAborted();
+    return result;
   } catch (error) {
     if (error instanceof ReviewerRequestError) throw error;
     throw new ReviewerRequestError('unavailable', 'projection request failed', { cause: error });
   } finally {
-    if (timer !== undefined) clearTimeout(timer);
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
   }
 }
 
@@ -332,7 +364,7 @@ export function fetchCardFeed(opts: ProjectionOptions = {}): Promise<ProjectionR
 
 /** GET /v1/agenda-board — the reviewed Alpine agenda-board projection (RV). */
 export function fetchAgendaBoard(opts: ProjectionOptions = {}): Promise<ProjectionResult<AgendaBoard>> {
-  return fetchProjection('agenda-board', 'agenda-board', (data) => assertWebSafe(data as AgendaBoard), opts);
+  return fetchProjection('agenda-board', 'agenda-board', decodeAgendaBoard, opts);
 }
 
 /**
