@@ -504,7 +504,7 @@ function receiptEl(
     },
     [
       el('div', { class: 'gw-up-receipt-head' }, [
-        el('h3', { class: 'gw-up-receipt-title' }, [
+        el('h2', { class: 'gw-up-receipt-title' }, [
           heldLike ? UPLOAD_COPY.heldHeading : UPLOAD_COPY.successHeading,
         ]),
         // Chip carries a TEXT label (not colour alone) — WCAG, §7.
@@ -518,7 +518,7 @@ function receiptEl(
       el('p', { class: 'gw-up-placeholder', 'data-test': 'review-pending-placeholder' }, [
         UPLOAD_COPY.pendingPlaceholder,
       ]),
-      el('h4', { class: 'gw-up-echo-title' }, [UPLOAD_COPY.provenanceEchoHeading]),
+      el('h3', { class: 'gw-up-echo-title' }, [UPLOAD_COPY.provenanceEchoHeading]),
       provenanceEcho(provenance),
     ],
   );
@@ -802,6 +802,7 @@ export function renderGatedUpload(mount: HTMLElement, options: GatedUploadOption
 // ---------------------------------------------------------------------------
 
 export const GATED_UPLOAD_STYLE = `${GW_TOKENS}
+.gw-up-route{max-width:44rem;margin:0 auto}
 .gw-up-surface{font-family:var(--gw-font);color:var(--gw-text);max-width:44rem;margin:0 auto}
 .gw-up-purpose{margin:0 0 var(--gw-space-4);color:var(--gw-text-secondary)}
 .gw-up-scaffold{font-size:.8rem;margin:0 0 var(--gw-space-4);border:var(--gw-border-w) dashed var(--gw-border);border-radius:var(--gw-radius);padding:var(--gw-space-3)}

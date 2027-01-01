@@ -107,7 +107,7 @@ export const PRIVATE_INFO_NOTES = {
     // receipt ≠ verification, no content before human review, fail-closed.
     label: 'About uploading a source file',
     what: 'This form sends a document you already have to a private review queue. Uploading a file here does not publish it, verify it, or add it as a civic source—it queues it for a reviewer to check.',
-    source: 'The file, plus the two things you enter about it—where it came from and what kind of document it is—are sent over your admitted beta session to a same-origin intake endpoint. Your words are stored verbatim and describe the file, never a civic fact.',
+    source: 'The file, plus the two things you enter about it—where it came from and what kind of document it is—are sent with your beta session to this site. Those details describe the file, never a civic fact.',
     filedUnder: 'Account workflow · Private source intake',
     review: 'A person reviews every uploaded file before anything from it is shown or used. The browser never decides a file is trustworthy, and no content, quote, date, or name from it appears anywhere until that human review happens.',
     lifecycle: 'Current state: live intake for admitted reviewers. A confirmed upload reaches “received” or “held for additional review”; there is no verified, published, or trusted state you can reach from this form.',

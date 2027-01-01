@@ -67,6 +67,24 @@ async function bootUpload(hash: string): Promise<void> {
   window.dispatchEvent(new HashChangeEvent('hashchange'));
 }
 
+/** Direct load of `#/upload` with no prior route — the path that skipped render.ts styles. */
+async function bootUploadDirect(hash: string): Promise<void> {
+  window.location.hash = hash;
+  await import('../src/main');
+}
+
+function injectedCss(): string {
+  return [...document.querySelectorAll('style')].map((style) => style.textContent ?? '').join('\n');
+}
+
+function expectNoSkippedHeadingLevels(headings: { level: number; text: string }[]): void {
+  expect(headings.length).toBeGreaterThan(0);
+  expect(headings[0]?.level).toBe(1);
+  for (let i = 1; i < headings.length; i += 1) {
+    expect(headings[i].level).toBeLessThanOrEqual(headings[i - 1].level + 1);
+  }
+}
+
 describe('GOV-2256 Upload route heading + contextual guidance', () => {
   it('renders exactly one descriptive route-level h1 inside the single main', async () => {
     await bootUpload('#/upload?reviewer=1');
@@ -135,6 +153,55 @@ describe('GOV-2256 Upload route heading + contextual guidance', () => {
       expect(document.querySelector('[data-info-note="upload-overview"]'), mode).not.toBeNull();
     }
   });
+
+  it('loads the shared heading stylesheet on a direct #/upload visit with no prior route', async () => {
+    await bootUploadDirect('#/upload?reviewer=1');
+
+    const heading = document.querySelector<HTMLElement>('[data-test="upload-context-heading"]');
+    expect(heading).not.toBeNull();
+    expect(heading!.classList.contains('gw-context-heading')).toBe(true);
+    // The class alone is not enough: without render.ts STYLE, the row is
+    // display:block and the h1 falls back to the browser default size.
+    const css = injectedCss();
+    expect(css).toContain('.gw-context-heading{display:flex');
+    expect(css).toContain('.gw-h1{font-size:1.5rem');
+  });
+
+  it('keeps the heading row in the same centered column as the upload surface', async () => {
+    await bootUploadDirect('#/upload?reviewer=1');
+
+    const column = document.querySelector<HTMLElement>('[data-test="upload-route-column"]');
+    const heading = document.querySelector<HTMLElement>('[data-test="upload-context-heading"]');
+    const surface = document.querySelector<HTMLElement>('.gw-up-surface');
+    const phaseBody = document.querySelector<HTMLElement>('.gw-up-body');
+    expect(column).not.toBeNull();
+    expect(column!.classList.contains('gw-up-route')).toBe(true);
+    expect(column!.contains(heading)).toBe(true);
+    expect(column!.contains(surface)).toBe(true);
+    // Heading and note persist across phases because they sit outside the swappable body.
+    expect(phaseBody!.contains(heading)).toBe(false);
+    expect(document.querySelectorAll('h1')).toHaveLength(1);
+    expect(injectedCss()).toContain('.gw-up-route{max-width:44rem;margin:0 auto}');
+  });
+
+  it.each(['received', 'held'] as const)(
+    'keeps a continuous heading outline on the %s receipt (h1 → h2 → h3)',
+    async (ustate) => {
+      await bootUploadDirect(`#/upload?reviewer=1&ustate=${ustate}`);
+
+      const headings = headingNames();
+      expectNoSkippedHeadingLevels(headings);
+      expect(document.querySelectorAll('h1')).toHaveLength(1);
+      expect(document.querySelector('h2.gw-up-receipt-title')?.textContent).toBe(
+        ustate === 'held' ? UPLOAD_COPY.heldHeading : UPLOAD_COPY.successHeading,
+      );
+      expect(document.querySelector('h3.gw-up-echo-title')?.textContent).toBe(
+        UPLOAD_COPY.provenanceEchoHeading,
+      );
+      expect(document.querySelector('h3.gw-up-receipt-title')).toBeNull();
+      expect(document.querySelector('h4.gw-up-echo-title')).toBeNull();
+    },
+  );
 
   it('introduces no dead/false-active nav affordance for the action-only route', async () => {
     // GOV-2256 discoverability decision: Upload is intentionally NOT one of the
