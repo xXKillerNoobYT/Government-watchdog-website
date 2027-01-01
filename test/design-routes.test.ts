@@ -315,6 +315,21 @@ describe('MOTY design-handoff route integration', () => {
         .toBe('fixture');
     });
 
+    // GOV-2272: /sources is the canonical ALIAS of /vault — same handler, same renderer, same
+    // `designPreviewActive(query)`. Navigating to a BARE `#/sources` (no query) exercises the
+    // tab-sticky carry from the report: the design preview set on an earlier route must make the
+    // shell declare fixture origin here too, alongside the page's synthetic version-compare diff.
+    // Before the fix the shell announced `live_server` on /sources while /vault reported fixture.
+    window.location.hash = '#/sources';
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    await vi.waitFor(() => {
+      expect(app.querySelector('[data-test="shell-origin-banner"]')?.getAttribute('data-origin'))
+        .toBe('fixture');
+      // The synthetic version-compare diff renders after the reviewer read resolves; assert it
+      // and the shell origin together so a future regression cannot split shell from content.
+      expect(app.querySelector('[data-test="source-version-compare-fixture"]')).not.toBeNull();
+    });
+
     // GOV-163 closed the last gap, so this group is no longer a list of routes awaiting a
     // fixture — it is a COMPLETENESS guard. An enumerated "not yet" list shrinks to nothing
     // and silently stops testing anything (it was down to one entry before this change).
@@ -336,6 +351,26 @@ describe('MOTY design-handoff route integration', () => {
         `${route} is canonical but is not in SHELL_DESIGN_FIXTURE_ROUTES, so the shell would `
         + `announce live_server over a design fixture`,
       ).toContain(`'${route}'`);
+    }
+
+    // GOV-2272: /sources is a canonical ALIAS of /vault — both register the identical Source
+    // Vault handler. The loop above iterates the ten baseline pages and so does NOT cover the
+    // alias; that gap let the shell announce live_server over the /sources design fixture while
+    // /vault correctly reported fixture. Guard the alias against its primary in EVERY fixture
+    // route set so renderer and shell can never diverge for /vault versus /sources again.
+    const sampleDeclared = mainSource.slice(
+      mainSource.indexOf('const SHELL_SAMPLE_FIXTURE_ROUTES'),
+      mainSource.indexOf(']);', mainSource.indexOf('const SHELL_SAMPLE_FIXTURE_ROUTES')),
+    );
+    expect(sampleDeclared).toContain('SHELL_SAMPLE_FIXTURE_ROUTES');
+    for (const [setName, setSource] of [
+      ['SHELL_DESIGN_FIXTURE_ROUTES', declared],
+      ['SHELL_SAMPLE_FIXTURE_ROUTES', sampleDeclared],
+    ] as const) {
+      expect(
+        setSource.includes("'/sources'"),
+        `${setName}: /sources must be classified identically to its /vault alias`,
+      ).toBe(setSource.includes("'/vault'"));
     }
   });
 
@@ -381,21 +416,178 @@ describe('MOTY design-handoff route integration', () => {
     }
   });
 
-  it('opens the reviewed newsletter archive without guessing a current edition and keeps explicit detail links', async () => {
+  it.each([
+    ['simple', 'snapshot', 'reviewed_snapshot'],
+    ['advanced', 'snapshot', 'reviewed_snapshot'],
+    ['simple', 'design', 'fixture'],
+    ['advanced', 'design', 'fixture'],
+  ] as const)(
+    'follows rendered newsletter links in %s mode without losing the %s lane',
+    async (mode, demo, expectedOrigin) => {
+      localStorage.setItem('gw_home_mode', mode);
+      window.location.hash = `#/newsletter?reviewer=1&demo=${demo}`;
+      await import('../src/main');
+
+      const app = document.querySelector('#app')!;
+      expect(app.getAttribute('data-mode')).toBe(mode);
+      expect(app.querySelector('[data-test="newsletter-archive"]')).not.toBeNull();
+      expect(app.querySelector('[data-test="newsletter-current-edition-unavailable"]')).not.toBeNull();
+      expect(app.querySelector('[data-test="newsletter-baseline-structure"]')).not.toBeNull();
+      expect(app.querySelector('[data-test="newsletter-detail"]')).toBeNull();
+
+      const editionLink = app.querySelector<HTMLAnchorElement>('[data-test="archive-row"]')!;
+      const editionHref = editionLink.getAttribute('href')!;
+      expect(editionHref).toContain(`demo=${demo}`);
+      expect(editionHref).toContain('id=alpine-historical-2026-18');
+      editionLink.click();
+
+      await vi.waitFor(() => {
+        expect(app.querySelector('[data-test="newsletter-detail"]')).not.toBeNull();
+      });
+      expect(app.querySelector('[data-test="newsletter-detail-archive"]')).not.toBeNull();
+      expect(app.querySelector('[data-test="newsletter-archive"]')).toBeNull();
+      expect(app.querySelector('[data-test="shell-origin-banner"]')?.getAttribute('data-origin'))
+        .toBe(expectedOrigin);
+
+      const archiveLink = app.querySelector<HTMLAnchorElement>('[data-test="back-to-archive"]')!;
+      expect(archiveLink.getAttribute('href')).toContain(`demo=${demo}`);
+      archiveLink.click();
+
+      await vi.waitFor(() => {
+        expect(app.querySelector('[data-test="newsletter-archive"]')).not.toBeNull();
+      });
+      expect(app.querySelector('[data-test="newsletter-detail"]')).toBeNull();
+      expect(app.getAttribute('data-mode')).toBe(mode);
+      expect(app.querySelector('[data-test="shell-origin-banner"]')?.getAttribute('data-origin'))
+        .toBe(expectedOrigin);
+    },
+  );
+
+  it.each(['missing', 'invalid'] as const)(
+    'keeps the newsletter live contract gap fail-closed when preview selection is %s',
+    async (selection) => {
+      const demo = selection === 'invalid' ? '&demo=not-a-newsletter-lane' : '';
+      window.location.hash = `#/newsletter?reviewer=1${demo}`;
+      await import('../src/main');
+
+      const app = document.querySelector('#app')!;
+      await vi.waitFor(() => {
+        expect(app.querySelector('[data-test="reviewer-projection-gap"]')?.getAttribute('data-projection'))
+          .toBe('newsletter-digest');
+      });
+      expect(app.querySelector('[data-test="newsletter-archive"]')).toBeNull();
+      expect(app.querySelector('[data-test="newsletter-detail"]')).toBeNull();
+      expect(app.querySelector('[data-test="newsletter-design-banner"]')).toBeNull();
+      expect(app.querySelector('[data-fixture]')).toBeNull();
+      expect(app.querySelector('[data-test="shell-origin-banner"]')?.getAttribute('data-origin'))
+        .toBe('live_server');
+    },
+  );
+
+  it('lets an explicit newsletter snapshot override a sticky design-preview session', async () => {
+    sessionStorage.setItem('gw-design-preview', '1');
     window.location.hash = '#/newsletter?reviewer=1&demo=snapshot';
     await import('../src/main');
 
     const app = document.querySelector('#app')!;
     expect(app.querySelector('[data-test="newsletter-archive"]')).not.toBeNull();
-    expect(app.querySelector('[data-test="newsletter-current-edition-unavailable"]')).not.toBeNull();
-    expect(app.querySelector('[data-test="newsletter-baseline-structure"]')).not.toBeNull();
-    expect(app.querySelector('[data-test="newsletter-detail"]')).toBeNull();
+    expect(app.querySelector('[data-test="newsletter-design-banner"]')).toBeNull();
+    expect(app.querySelector('[data-test="shell-origin-banner"]')?.getAttribute('data-origin'))
+      .toBe('reviewed_snapshot');
+    expect(app.querySelector('[data-test="archive-row"]')?.getAttribute('href'))
+      .toContain('demo=snapshot');
+  });
 
-    window.location.hash = '#/newsletter?reviewer=1&demo=snapshot&id=alpine-historical-2026-18';
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
-    expect(app.querySelector('[data-test="newsletter-detail"]')).not.toBeNull();
-    expect(app.querySelector('[data-test="newsletter-detail-archive"]')).not.toBeNull();
-    expect(app.querySelector('[data-test="newsletter-archive"]')).toBeNull();
+  it('lets an explicit municode source-snapshot override a sticky design-preview session', async () => {
+    sessionStorage.setItem('gw-design-preview', '1');
+    window.location.hash = '#/alpine-agenda?reviewer=1&source=municode';
+    await import('../src/main');
+
+    const app = document.querySelector('#app')!;
+    const page = app.querySelector('[data-test="alpine-agenda-kanban-page"]');
+    expect(page?.getAttribute('data-origin')).toBe('agenda-and-minutes');
+    expect(page?.getAttribute('data-information-class')).toBe('mixed-source');
+    const snapshotCards = [...app.querySelectorAll('[data-test="kanban-card"][data-origin="municode-snapshot"]')];
+    expect(snapshotCards).toHaveLength(14);
+    for (const card of snapshotCards) {
+      expect(card.getAttribute('data-information-class')).toBe('SS');
+      expect(card.getAttribute('data-binding')).toBe('source-snapshot');
+      expect(card.querySelector('[data-test="kanban-card-source"]')?.getAttribute('href'))
+        .toBe('https://meetings.municode.com/adaHtmlDocument/index?cc=ALPINEWY&me=1bf1656cb32b4ee58f6a3e7d8a496a7f&ip=True');
+    }
+    const minutesCards = [...app.querySelectorAll('[data-test="kanban-card"][data-origin="official-minutes-addition"]')];
+    expect(minutesCards).toHaveLength(1);
+    expect(minutesCards[0].getAttribute('data-information-class')).toBe('source-reviewed-minutes');
+    expect(minutesCards[0].getAttribute('data-binding')).toBe('reviewed_minutes_addition');
+    expect(minutesCards[0].textContent).toContain('Added at meeting');
+    expect(app.querySelectorAll('[data-test="kanban-card"]')).toHaveLength(15);
+    expect(app.querySelector('[data-test="alpine-agenda-municode-banner"]')).not.toBeNull();
+    expect(app.querySelector('[data-test="alpine-agenda-kanban-banner"]')).toBeNull();
+    expect(app.querySelector('[data-origin="synthetic-design-fixture"]')).toBeNull();
+    expect(app.querySelector('[data-card-id="alpine-fx-voted-1"]')).toBeNull();
+    expect(app.querySelector('[data-test="shell-origin-banner"]')).toBeNull();
+    expect(app.querySelector('[data-test="shell-alerts-badge"]')).toBeNull();
+  });
+
+  it('keeps minutes additions inside the explicit source route and reviewer gate', async () => {
+    window.location.hash = '#/alpine-agenda?reviewer=1&source=municode&demo=design';
+    await import('../src/main');
+
+    const app = document.querySelector('#app')!;
+    const additionSelector = '[data-card-id="minutes-ALPINEWY-1bf1656cb32b4ee58f6a3e7d8a496a7f-2026-10-06-s10-d"]';
+    const changeRoute = (route: string) => {
+      window.history.replaceState(null, '', `/#${route}`);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    };
+    expect(app.querySelectorAll('[data-test="kanban-card"]')).toHaveLength(15);
+    expect(app.querySelector(additionSelector)?.textContent).toContain('Added at meeting');
+    expect(app.querySelector('[data-test="alpine-agenda-kanban-banner"]')).toBeNull();
+    changeRoute('/alpine-agenda?reviewer=1&source=municode&access=public&demo=design');
+    expect(app.querySelectorAll('[data-test="kanban-card"]')).toHaveLength(0);
+    changeRoute('/alpine-agenda?reviewer=1');
+    expect(app.querySelector(additionSelector)).toBeNull();
+    sessionStorage.clear();
+    changeRoute('/alpine-agenda?source=municode');
+    expect(app.querySelectorAll('[data-test="kanban-card"]')).toHaveLength(0);
+  });
+
+  it('keeps the alpine-agenda design fixture when no municode source is requested', async () => {
+    sessionStorage.setItem('gw-design-preview', '1');
+    window.location.hash = '#/alpine-agenda?reviewer=1';
+    await import('../src/main');
+
+    const app = document.querySelector('#app')!;
+    expect(app.querySelector('[data-test="alpine-agenda-kanban-page"]')?.getAttribute('data-origin'))
+      .toBe('synthetic-design-fixture');
+    expect(app.querySelector('[data-test="alpine-agenda-kanban-banner"]')?.textContent)
+      .toContain('SYNTHETIC DESIGN FIXTURE');
+    expect(app.querySelector('[data-test="alpine-agenda-municode-banner"]')).toBeNull();
+    expect(app.querySelector('[data-card-id="alpine-fx-voted-1"]')).not.toBeNull();
+  });
+
+  it.each(['loading', 'empty', 'error'] as const)(
+    'keeps the forced newsletter %s state classified as a fixture over snapshot provenance',
+    async (state) => {
+      window.location.hash = `#/newsletter?reviewer=1&demo=snapshot&state=${state}`;
+      await import('../src/main');
+
+      const app = document.querySelector('#app')!;
+      expect(app.querySelector('[data-test="newsletter-state"]')?.getAttribute('data-state'))
+        .toBe(state);
+      expect(app.querySelector('[data-test="shell-origin-banner"]')?.getAttribute('data-origin'))
+        .toBe('fixture');
+    },
+  );
+
+  it('does not classify an unrecognized forced newsletter state as a fixture', async () => {
+    window.location.hash = '#/newsletter?reviewer=1&demo=snapshot&state=not-a-forced-state';
+    await import('../src/main');
+
+    const app = document.querySelector('#app')!;
+    expect(app.querySelector('[data-test="newsletter-state"]')).toBeNull();
+    expect(app.querySelector('[data-test="newsletter-archive"]')).not.toBeNull();
+    expect(app.querySelector('[data-test="shell-origin-banner"]')?.getAttribute('data-origin'))
+      .toBe('reviewed_snapshot');
   });
 
   it('classifies explicit demos only on routes that actually render those fixtures', async () => {
@@ -406,6 +598,9 @@ describe('MOTY design-handoff route integration', () => {
     const fixtureRoutes = [
       ['/app', 'sample'],
       ['/vault', 'sample'],
+      // GOV-2272: /sources is the /vault alias and shares SHELL_SAMPLE_FIXTURE_ROUTES, so its
+      // explicit sample lane must report fixture identically to /vault above.
+      ['/sources', 'sample'],
       ['/timeline-legacy', 'complete'],
       ['/timeline-legacy', 'matrix'],
       ['/timeline-legacy', 'provenance'],
@@ -424,6 +619,9 @@ describe('MOTY design-handoff route integration', () => {
       ['/newsletter', 'sample'],
       ['/cards', 'sample'],
       ['/power', 'live'],
+      // GOV-2272: a reviewed Sources route without a fixture flag must still declare
+      // live-server context — the alias fix must not over-classify the normal reviewed lane.
+      ['/sources', 'live'],
     ] as const;
     for (const [route, demo] of liveRoutes) {
       window.location.hash = `#${route}?reviewer=1&demo=${demo}`;

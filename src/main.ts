@@ -41,6 +41,8 @@ import {
   renderTimelineLevels,
 } from './ui/pages-program';
 import { renderFastAgendaDesign } from './ui/fast-agenda-design';
+import { renderAlpineAgendaKanbanFixture } from './ui/alpine-agenda-kanban-fixture';
+import { renderAlpineAgendaMunicode } from './ui/alpine-agenda-municode';
 import {
   renderAlerts as renderDesignAlerts,
   renderBoardsDesign,
@@ -54,6 +56,7 @@ import {
   renderGatedUpload,
   createHttpIntakeTransport,
   DEFAULT_INTAKE_CONSTRAINTS,
+  UPLOAD_COPY,
   type UploadPhase,
 } from './ui/gated-upload';
 import type { UploadReviewState } from './types/upload-intake';
@@ -862,12 +865,39 @@ function renderUploadRoute(mount: HTMLElement, query: URLSearchParams): void {
   const rstatus = query.get('rstatus');
   const forcedReceiptStatus: UploadReviewState | undefined =
     rstatus === 'received' || rstatus === 'review_pending' || rstatus === 'held' ? rstatus : undefined;
-  renderGatedUpload(mount, {
+  // GOV-2256 — restore the descriptive route-level `h1` and a purpose-specific,
+  // keyboard/touch-accessible contextual note (regression of closed #64/#53). The
+  // heading + note live in the route wrapper, OUTSIDE the surface's swappable body,
+  // so they persist across every upload phase (idle, validating, uploading,
+  // received, held, error) with exactly one `h1` and no duplicate accessible name —
+  // the surface no longer renders its own heading (see `renderGatedUpload`).
+  // Direct `#/upload` never visits a record surface, so the shared heading
+  // stylesheet from render.ts must be injected here or `.gw-context-heading`
+  // falls back to display:block and the h1 uses the browser default size.
+  ensureRecordStyle();
+  mount.replaceChildren();
+  // Keep the heading row in the same centered 44rem column as `.gw-up-surface`
+  // so the h1 lines up with the form (the old surface h2 sat inside that column).
+  const column = el('div', { class: 'gw-up-route', 'data-test': 'upload-route-column' });
+  column.append(contextualRouteHeading(UPLOAD_COPY.heading, 'upload-overview', 'upload'));
+  const surface = el('div', { 'data-test': 'upload-route-body' });
+  column.append(surface);
+  mount.append(column);
+  renderGatedUpload(surface, {
     transport: createHttpIntakeTransport(),
     constraints: DEFAULT_INTAKE_CONSTRAINTS,
     forcedPhase,
     forcedReceiptStatus,
   });
+  if (forcedPhase === 'received' || forcedPhase === 'held') {
+    mount.querySelector('[data-test="upload-another"]')?.addEventListener('click', () => {
+      // Leaving the screenshot receipt must restore the live shell before submission.
+      const liveQuery = new URLSearchParams(query);
+      liveQuery.delete('ustate');
+      liveQuery.delete('rstatus');
+      window.location.hash = `/upload?${liveQuery.toString()}`;
+    });
+  }
 }
 
 /**
@@ -887,7 +917,10 @@ function renderNewsletterRoute(
   // GOV-84: the gated fixture lane. `designPreviewActive` is the same session-sticky
   // reviewer flag the other design routes use; the reviewer half is enforced inside
   // the renderers, which admit only the reviewer lane before rendering anything.
-  const designFixture = designPreviewActive(query);
+  const previewLane = query.get('demo') === 'snapshot'
+    ? 'snapshot'
+    : designPreviewActive(query) ? 'design' : undefined;
+  const designFixture = previewLane === 'design';
   const requestedPublic = query.get('access') === 'public';
   const newsletter = requestedPublic
     ? { ...NEWSLETTER_DIGEST, access: 'public' }
@@ -924,10 +957,10 @@ function renderNewsletterRoute(
   }
   const id = query.get('id');
   if (id) {
-    renderNewsletterDetail(mount, newsletter, id, NEWSLETTER_NOTICE, designFixture);
+    renderNewsletterDetail(mount, newsletter, id, NEWSLETTER_NOTICE, designFixture, previewLane);
     return;
   }
-  renderNewsletterArchive(mount, newsletter, NEWSLETTER_NOTICE, designFixture);
+  renderNewsletterArchive(mount, newsletter, NEWSLETTER_NOTICE, designFixture, previewLane);
 }
 
 /**
@@ -1121,8 +1154,17 @@ const SHELL_DESIGN_FIXTURE_ROUTES: ReadonlySet<string> = new Set([
   // version-compare fixture shipped WITHOUT adding the route here, so the shell declared
   // `live_server` while the page rendered a synthetic diff — the exact shell/content
   // disagreement GOV-76 and GOV-84 fixed on /home and /newsletter. Same defect, same fix.
+  //
+  // GOV-2272: `/sources` is the canonical ALIAS of `/vault` — both register the identical
+  // Source Vault handler and pass `designPreviewActive(query)` to the same renderer. `/vault`
+  // was listed here; `/sources` was not, so a tab-sticky design preview carried to `#/sources`
+  // rendered the synthetic version-compare fixture while the shell still announced
+  // `live_server`. The alias must be classified identically to its primary — the parity is
+  // guarded by test/design-routes.test.ts so the two can never diverge again.
   '/vault',
+  '/sources',
   '/agenda',
+  '/alpine-agenda',
   '/timeline',
   // GOV-163: the Boards GS fixture lane. Added in the SAME change as the renderer — GOV-84
   // and the GOV-82 follow-up both shipped a fixture without this line, and each time the
@@ -1147,6 +1189,12 @@ function shellOriginFor(path: string, query: URLSearchParams): ShellOrigin {
   // origin prevents LIVE SERVER CONTEXT from appearing above hypothetical
   // figures and keeps fixture Alerts counts out of this non-alerting surface.
   if (path === '/explainer') return 'product_demo';
+  // `?ustate=received|held` paints a static queue receipt and returns before
+  // any transport submit. That screenshot is a visual-review sample, not
+  // evidence a live server received a file. Any other upload URL — including
+  // a receipt the real transport returns — stays on the live-server path below.
+  const uploadReceiptPhase = path === '/upload' ? query.get('ustate') : null;
+  if (uploadReceiptPhase === 'received' || uploadReceiptPhase === 'held') return 'fixture';
   const explicitFixture =
     (demo === 'sample' && SHELL_SAMPLE_FIXTURE_ROUTES.has(path))
     || (path === '/timeline-legacy' && ['complete', 'matrix', 'provenance'].includes(demo ?? ''))
@@ -1155,7 +1203,14 @@ function shellOriginFor(path: string, query: URLSearchParams): ShellOrigin {
       SHELL_FORCED_STATE_FIXTURE_ROUTES.has(path)
       && ['loading', 'empty', 'error'].includes(query.get('state') ?? '')
     );
-  if ((designFixture && SHELL_DESIGN_FIXTURE_ROUTES.has(path)) || explicitFixture) return 'fixture';
+  // A recognized forced state describes the synthetic content actually rendered, so it
+  // remains a fixture even when the broader Newsletter lane is a reviewed snapshot.
+  if (explicitFixture) return 'fixture';
+  // An explicit Newsletter snapshot selection is more specific than a sticky design
+  // preview from an earlier route. It remains reviewed-snapshot provenance and never
+  // inherits fixture classification from session presentation state.
+  if (path === '/newsletter' && demo === 'snapshot') return 'reviewed_snapshot';
+  if (designFixture && SHELL_DESIGN_FIXTURE_ROUTES.has(path)) return 'fixture';
   const reviewedSnapshot =
     ((path === '/timeline' || path === '/topics') && demo === 'graph')
     || (path === '/newsletter' && demo === 'snapshot');
@@ -1199,7 +1254,17 @@ function gated(handler: ShellHandler): RouteHandler {
       // One origin decision feeds both the banner and the Alerts badge, so the
       // chip can never claim a count on a route the banner calls reviewed.
       const origin = shellOriginFor(path, query);
-      const mount = renderShell(root!, { active: path, origin, fixture: origin === 'fixture' });
+      // An explicit Municode snapshot is more specific than a sticky design
+      // preview from an earlier route. The page owns its SS origin notice, so
+      // the shell banner stays off — and the Alerts chip must not inherit
+      // fixture counts from session presentation state.
+      const municodeSnapshot = path === '/alpine-agenda' && query.get('source') === 'municode';
+      const shellOrigin = municodeSnapshot ? undefined : origin;
+      const mount = renderShell(root!, {
+        active: path,
+        origin: shellOrigin,
+        fixture: !municodeSnapshot && origin === 'fixture',
+      });
       handler({ mount, path, query });
     });
 }
@@ -1262,6 +1327,22 @@ router.register('/agenda', gated(({ mount, query }) => {
     return;
   }
   void withReviewerContext(mount, query, (data) => renderFastAgendaRoute(mount, query, data));
+}));
+router.register('/alpine-agenda', gated(({ mount, query }) => {
+  // Same precedence as `/newsletter?demo=snapshot`: an explicit source lane
+  // wins over sticky `?demo=design` so invented GS votes cannot overlay SS.
+  if (query.get('source') === 'municode') {
+    renderAlpineAgendaMunicode(mount, {
+      access: query.get('access') === 'public' ? 'public' : 'reviewer_internal',
+      source: 'municode',
+    });
+    return;
+  }
+  if (designPreviewActive(query)) {
+    renderAlpineAgendaKanbanFixture(mount, designPageOptions(query));
+    return;
+  }
+  renderReviewerContextState(mount, 'unavailable');
 }));
 router.register('/boards', gated(({ mount, query }) => {
   // GOV-163: the matrix §4 GS row ("populated handoff board cards") declared a fixture lane
