@@ -30,6 +30,9 @@ export type ShellOrigin = 'fixture' | 'reviewed_snapshot' | 'live_server' | 'pro
 /** Shared per-user reading mode used by the approved page designs. */
 const MODE_KEY = 'gw_home_mode';
 
+/** Focus handoffs exist only during one mode activation's synchronous render. */
+const pendingModeFocus = new WeakMap<HTMLElement, ShellMode>();
+
 /** One primary navigation destination. `route` omits the leading hash. */
 interface NavTab {
   route: string;
@@ -352,8 +355,15 @@ function modeToggle(mode: ShellMode): HTMLDivElement {
       'aria-pressed': value === mode ? 'true' : 'false',
     }, [label]);
     button.addEventListener('click', () => {
-      applyMode(value);
-      window.dispatchEvent(new HashChangeEvent('hashchange'));
+      const root = button.closest<HTMLElement>('.gw-shell-root');
+      if (root) pendingModeFocus.set(root, value);
+      try {
+        applyMode(value);
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      } finally {
+        // No render, or a failed render, must not leave focus for later navigation.
+        if (root) pendingModeFocus.delete(root);
+      }
     });
     group.append(button);
   }
@@ -652,6 +662,9 @@ export interface ShellOptions {
  * bypass by rendering or interacting with shell controls alone.
  */
 export function renderShell(root: HTMLElement, opts: ShellOptions): HTMLElement {
+  // Consume once, including when persistence or a caller selects another mode.
+  const requestedFocus = pendingModeFocus.get(root);
+  pendingModeFocus.delete(root);
   ensureShellStyle();
   installSearchShortcut();
   const mode = opts.mode ?? readMode();
@@ -681,6 +694,14 @@ export function renderShell(root: HTMLElement, opts: ShellOptions): HTMLElement 
   const activeTab = root.querySelector<HTMLElement>('.gw-shell-tab[aria-current="page"]');
   if (activeTab && typeof activeTab.scrollIntoView === 'function') {
     activeTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  // Native keyboard and pointer activation share the click handler. Restore only
+  // its requested, actually selected mode; arbitrary prior focus is not a request.
+  if (requestedFocus === mode) {
+    root
+      .querySelector<HTMLButtonElement>(`.gw-shell-mode-btn[data-mode-val="${mode}"][aria-pressed="true"]`)
+      ?.focus();
   }
 
   return slot;
