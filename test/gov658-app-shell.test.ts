@@ -5,6 +5,7 @@
 // the original slot, mode, active-parent, and honest-timestamp invariants.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import shellSource from '../src/ui/shell.ts?raw';
+import { createRouter } from '../src/router';
 import {
   renderShell,
   readMode,
@@ -432,7 +433,7 @@ describe('GOV-2232 shell — mode-switch focus lifecycle', () => {
     }
   });
 
-  it('leaves focus untouched on an ordinary rerender when no mode button is focused', () => {
+  it('does not transfer non-mode focus onto the toggle during an ordinary rerender', () => {
     renderShell(root, { active: '/agenda', mode: 'advanced' });
     // A non-mode control holds focus; a rerender must not steal it onto the toggle.
     const search = root.querySelector('[data-test="shell-search"]') as HTMLInputElement;
@@ -443,6 +444,154 @@ describe('GOV-2232 shell — mode-switch focus lifecycle', () => {
 
     const modeButtons = [...root.querySelectorAll('.gw-shell-mode-btn')];
     expect(modeButtons).not.toContain(document.activeElement);
+  });
+});
+
+describe('GOV-2232 shell — activation-scoped routed focus', () => {
+  function startShellRouter(path = '/timeline'): () => void {
+    window.history.replaceState({}, '', `/#${path}`);
+    const render = ({ path: active }: { path: string }): void => {
+      renderShell(root, { active });
+    };
+    const router = createRouter(render);
+    for (const route of ['/timeline', '/boards', '/home']) router.register(route, render);
+    const listen = vi.spyOn(window, 'addEventListener');
+    try {
+      router.start();
+      const handler = listen.mock.calls.find(([event]) => event === 'hashchange')![1];
+      return () => window.removeEventListener('hashchange', handler);
+    } finally {
+      listen.mockRestore();
+    }
+  }
+
+  function navigate(path: string): void {
+    window.history.replaceState({}, '', `/#${path}`);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  }
+
+  it('245F repro: does not restore unactivated Advanced focus after Simple Timeline to Boards navigation', () => {
+    const stop = startShellRouter();
+    try {
+      const advanced = root.querySelector<HTMLButtonElement>('[data-test="mode-advanced"]')!;
+      advanced.focus();
+      expect(document.activeElement).toBe(advanced);
+      navigate('/boards');
+      const replacement = root.querySelector<HTMLButtonElement>('[data-test="mode-advanced"]')!;
+      expect(root.getAttribute('data-mode')).toBe('simple');
+      expect(replacement.getAttribute('aria-pressed')).toBe('false');
+      expect(document.activeElement).not.toBe(replacement);
+    } finally {
+      stop();
+    }
+  });
+
+  it('245F repro: does not focus unselected Advanced when storage throws during activation', () => {
+    const stop = startShellRouter();
+    try {
+      vi.stubGlobal('localStorage', {
+        getItem: () => { throw new Error('Storage unavailable'); },
+        setItem: () => { throw new Error('Storage unavailable'); },
+      });
+      const advanced = root.querySelector<HTMLButtonElement>('[data-test="mode-advanced"]')!;
+      advanced.focus();
+      advanced.click();
+      const replacement = root.querySelector<HTMLButtonElement>('[data-test="mode-advanced"]')!;
+      expect(readMode()).toBe('simple');
+      expect(root.getAttribute('data-mode')).toBe('simple');
+      expect(root.querySelector('[data-test="mode-simple"]')?.getAttribute('aria-pressed')).toBe('true');
+      expect(replacement.getAttribute('aria-pressed')).toBe('false');
+      expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+      expect(document.activeElement).not.toBe(replacement);
+    } finally {
+      stop();
+    }
+  });
+
+  for (const route of ['/timeline', '/boards', '/home']) {
+    for (const detail of [0, 1]) {
+      it(`restores only the selected mode on ${route} for click detail ${detail}, both directions`, () => {
+        const stop = startShellRouter(route);
+        try {
+          for (const mode of ['advanced', 'simple'] as const) {
+            const button = root.querySelector<HTMLButtonElement>(`[data-test="mode-${mode}"]`)!;
+            expect(button.tagName).toBe('BUTTON');
+            expect(button.type).toBe('button');
+            button.focus();
+            // Models the click event shared by native keyboard (detail 0) and
+            // pointer activation. This is not a native Enter/Space browser test.
+            button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
+            const replacement = root.querySelector<HTMLButtonElement>(`[data-test="mode-${mode}"]`)!;
+            expect(replacement).not.toBe(button);
+            expect(readMode()).toBe(mode);
+            expect(root.getAttribute('data-mode')).toBe(mode);
+            expect(replacement.getAttribute('aria-pressed')).toBe('true');
+            expect(document.activeElement).toBe(replacement);
+            expect(document.documentElement.getAttribute('data-theme')).toBe(mode === 'advanced' ? 'dark' : 'light');
+          }
+          navigate(route === '/boards' ? '/home' : '/boards');
+          expect(root.getAttribute('data-mode')).toBe('simple');
+          expect([...root.querySelectorAll('.gw-shell-mode-btn')]).not.toContain(document.activeElement);
+        } finally {
+          stop();
+        }
+      });
+    }
+  }
+
+  it('consumes the handoff before a second render during the same activation', () => {
+    const stop = startShellRouter();
+    let focusedAfterFirstRender = false;
+    const renderAgain = (): void => {
+      focusedAfterFirstRender = document.activeElement === root.querySelector('[data-test="mode-advanced"]');
+      renderShell(root, { active: '/timeline' });
+    };
+    window.addEventListener('hashchange', renderAgain);
+    try {
+      const advanced = root.querySelector<HTMLButtonElement>('[data-test="mode-advanced"]')!;
+      advanced.focus();
+      advanced.click();
+      expect(focusedAfterFirstRender).toBe(true);
+      expect(root.getAttribute('data-mode')).toBe('advanced');
+      expect([...root.querySelectorAll('.gw-shell-mode-btn')]).not.toContain(document.activeElement);
+    } finally {
+      window.removeEventListener('hashchange', renderAgain);
+      stop();
+    }
+  });
+
+  it('expires an activation with no synchronous render before a later render', () => {
+    renderShell(root, { active: '/timeline' });
+    const advanced = root.querySelector<HTMLButtonElement>('[data-test="mode-advanced"]')!;
+    advanced.focus();
+    advanced.click();
+    expect(readMode()).toBe('advanced');
+    expect(root.getAttribute('data-mode')).toBe('simple');
+    renderShell(root, { active: '/boards' });
+    expect(root.getAttribute('data-mode')).toBe('advanced');
+    expect([...root.querySelectorAll('.gw-shell-mode-btn')]).not.toContain(document.activeElement);
+  });
+
+  it('does not transfer an activation handoff to another shell root', () => {
+    const otherRoot = document.createElement('div');
+    document.body.append(otherRoot);
+    renderShell(root, { active: '/timeline' });
+    renderShell(otherRoot, { active: '/boards' });
+    let otherRootReceivedFocus = false;
+    const renderBoth = (): void => {
+      renderShell(otherRoot, { active: '/boards' });
+      otherRootReceivedFocus = otherRoot.contains(document.activeElement);
+      renderShell(root, { active: '/timeline' });
+    };
+    window.addEventListener('hashchange', renderBoth);
+    try {
+      root.querySelector<HTMLButtonElement>('[data-test="mode-advanced"]')!.click();
+      expect(otherRootReceivedFocus).toBe(false);
+      expect(otherRoot.getAttribute('data-mode')).toBe('advanced');
+      expect(document.activeElement).toBe(root.querySelector('[data-test="mode-advanced"]'));
+    } finally {
+      window.removeEventListener('hashchange', renderBoth);
+    }
   });
 });
 
