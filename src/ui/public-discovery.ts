@@ -4,11 +4,27 @@ import {
 } from './public-edition';
 import { external, sourceList } from './public-sources';
 
+const dateNote = 'Dates reflect the records listed here. Other meetings may be missing.';
+
+function listedDates(meetings: readonly Meeting[]): HTMLElement {
+  if (!meetings.length) return el('p', 'No meeting records listed.', 'wd-gap');
+  const latest = meetings[0].date;
+  const earliest = meetings[meetings.length - 1].date;
+  const count = meetings.length === 1 ? '1 meeting record' : `${meetings.length} meeting records`;
+  const dates = earliest === latest ? earliest : `${earliest} to ${latest}`;
+  return el('p', `${count} · ${dates}`, 'wd-dates');
+}
+
+function byNewestDate(a: Meeting, b: Meeting): number {
+  return b.date.localeCompare(a.date);
+}
+
 function areaIndex(main: HTMLElement, edition: Edition | null, view: View): void {
   main.append(el('h1', 'Find a public meeting'));
   if (!edition) {
     main.append(el('p', 'Board directories and meeting records are unavailable.', 'wd-gap'));
   }
+  if (edition?.meetings.length) main.append(el('p', dateNote));
   const grid = el('div', undefined, 'wd-grid');
   for (const area of Object.keys(areas) as Area[]) {
     const town = el('article', undefined, 'wd-story');
@@ -16,10 +32,13 @@ function areaIndex(main: HTMLElement, edition: Edition | null, view: View): void
     heading.append(anchor(areas[area], link(view, area)));
     town.append(heading);
     if (edition) {
-      const count = edition.boards.filter(board => board.area === area).length;
-      town.append(count
-        ? el('p', count === 1 ? '1 board listed' : `${count} boards listed`)
-        : el('p', 'Board directory unavailable.', 'wd-gap'));
+      const ids = new Set(edition.boards.filter(board => board.area === area).map(board => board.id));
+      if (ids.size) {
+        town.append(el('p', ids.size === 1 ? '1 board listed' : `${ids.size} boards listed`),
+          listedDates(edition.meetings.filter(meeting => ids.has(meeting.boardId)).sort(byNewestDate)));
+      } else {
+        town.append(el('p', 'Board directory unavailable.', 'wd-gap'));
+      }
     }
     grid.append(town);
   }
@@ -78,6 +97,24 @@ function notice(meeting: Meeting, area: Area, view: View): HTMLElement {
 
 function schedule(main: HTMLElement, board: Board, meetings: readonly Meeting[], view: View): void {
   main.append(el('h1', board.name));
+  if (meetings.length) main.append(listedDates(meetings), el('p', dateNote));
+  if (meetings.length > 1) {
+    const dates = el('div', undefined, 'wd-bookends');
+    const latest = meetings[0].date;
+    const earliest = meetings[meetings.length - 1].date;
+    for (const date of new Set([earliest, latest])) {
+      const group = el('div');
+      const label = earliest === latest ? 'On this date' : date === earliest ? 'Earliest listed' : 'Latest listed';
+      group.append(el('strong', `${label} · ${date}`));
+      for (const meeting of meetings) {
+        if (meeting.date !== date) continue;
+        const text = [meeting.status, meeting.time, meeting.title].filter(Boolean).join(' · ');
+        group.append(anchor(text, link(view, board.area, board.id, meeting.id)));
+      }
+      dates.append(group);
+    }
+    main.append(dates);
+  }
   boardCoverage(main, board, 'h2');
   if (!meetings.length) {
     main.append(el('p', 'No reviewed meeting records are available for this board.', 'wd-gap'));
@@ -113,24 +150,27 @@ export function renderDiscovery(main: HTMLElement, edition: Edition | null, sele
       main.append(el('h1', areas[area]), el('p', 'This board is unavailable.', 'wd-gap'));
       return;
     }
-    const meetings = edition.meetings
-      .filter(meeting => meeting.boardId === board.id)
-      .sort((a, b) => b.date.localeCompare(a.date));
+    const meetings = edition.meetings.filter(meeting => meeting.boardId === board.id).sort(byNewestDate);
     return schedule(main, board, meetings, view);
   }
 
   main.append(el('h1', areas[area]));
-  if (edition) officialChannels(main, edition.channels?.[area] ?? [], 'h2');
-  if (!boards.length) {
+  if (!edition || !boards.length) {
+    if (edition) officialChannels(main, edition.channels?.[area] ?? [], 'h2');
     main.append(el('p', 'The board directory for this area is unavailable.', 'wd-gap'));
     return;
   }
+  const ids = new Set(boards.map(board => board.id));
+  const meetings = edition.meetings.filter(meeting => ids.has(meeting.boardId)).sort(byNewestDate);
+  main.append(listedDates(meetings));
+  if (meetings.length) main.append(el('p', dateNote));
+  officialChannels(main, edition.channels?.[area] ?? [], 'h2');
   const rows = el('div', undefined, 'wd-rows');
   for (const board of boards) {
     const story = el('article', undefined, 'wd-story');
     const heading = el('h2');
     heading.append(anchor(board.name, link(view, area, board.id)));
-    story.append(heading);
+    story.append(heading, listedDates(meetings.filter(meeting => meeting.boardId === board.id)));
     boardCoverage(story, board, 'h3');
     rows.append(story);
   }

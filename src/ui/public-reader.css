@@ -40,6 +40,29 @@ body:has(.wd-reader) { margin: 0; }
 .wd-lead { font-size: 1.35rem; }
 .wd-stamp, .wd-kicker { font-size: .86rem; font-weight: 700; letter-spacing: .045em; text-transform: uppercase; }
 .wd-stamp { color: #495e62; }
+.wd-dates, .wd-bookends strong {
+  color: var(--ink);
+  font: 700 1rem/1.5 'Public Sans', Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.wd-bookends {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 1rem 2rem;
+  padding-block: 1rem;
+  border-block: 1px solid var(--rule);
+  margin-block: 1.25rem;
+}
+.wd-bookends > div, .wd-reader nav, .wd-reader nav a { min-width: 0; max-width: 100%; }
+.wd-bookends a, .wd-story :is(h2,h3) > a {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  scroll-margin-block: 1rem;
+}
+.wd-bookends a { padding-block: .5rem; min-height: 2.75rem; }
+.wd-bookends a + a { border-top: 1px dotted var(--rule); }
 .wd-gap { padding: .7rem 1rem; border-inline-start: .25rem solid #97601d; background: #f5ebd4; }
 .wd-rows, .wd-grid, .wd-lanes { list-style: none; padding: 0; margin-block: 1.45rem; }
 .wd-grid, .wd-lanes { display: grid; gap: 1.6rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); }

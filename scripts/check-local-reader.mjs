@@ -16,7 +16,7 @@ assert(run && output, 'Supply the sealed #95 run directory and a new external ou
 assert(relative(repo, resolve(output)).startsWith('..'), 'Keep test outputs outside the checkout');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const clientModules = new Set([
-  'local-reader/index.html', 'local-reader/main.ts', 'src/ui/fonts.ts',
+  'local-reader/index.html', 'local-reader/main.ts', 'reader-entry/main.ts', 'src/ui/fonts.ts',
   'src/ui/public-landing.ts', 'src/ui/info-note.ts', 'src/ui/tokens.ts',
   'src/ui/public-edition.ts', 'src/ui/public-meeting-reader.ts',
   'src/ui/public-reader.css', 'src/ui/public-discovery.ts', 'src/ui/public-sources.ts',

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="gw-build-lane" content="public-free" />
+    <title>Government Watchdog — Alpine Free Preview · Public meetings</title>
+    <style>
+      body { margin:0; color:#162d35; background:#fbf8ef; }
+      #refresh { display:block; margin:.5rem max(1rem,calc((100vw - 72rem)/2)) .5rem auto;
+        background:transparent; color:#005f59; border:1px solid currentColor;
+        min-height:44px; padding:.6rem .9rem; font:600 1rem 'Public Sans',sans-serif; cursor:pointer; }
+      #refresh[hidden] { display:none; }
+      #refresh:focus-visible { outline:3px solid #a63c09; outline-offset:3px; }
+    </style>
+  </head>
+  <body>
+    <button id="refresh" type="button" hidden>Check for updates</button>
+    <div id="app" data-directory aria-live="polite"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
