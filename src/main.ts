@@ -56,6 +56,7 @@ import {
   renderGatedUpload,
   createHttpIntakeTransport,
   DEFAULT_INTAKE_CONSTRAINTS,
+  UPLOAD_COPY,
   type UploadPhase,
 } from './ui/gated-upload';
 import type { UploadReviewState } from './types/upload-intake';
@@ -864,7 +865,25 @@ function renderUploadRoute(mount: HTMLElement, query: URLSearchParams): void {
   const rstatus = query.get('rstatus');
   const forcedReceiptStatus: UploadReviewState | undefined =
     rstatus === 'received' || rstatus === 'review_pending' || rstatus === 'held' ? rstatus : undefined;
-  renderGatedUpload(mount, {
+  // GOV-2256 — restore the descriptive route-level `h1` and a purpose-specific,
+  // keyboard/touch-accessible contextual note (regression of closed #64/#53). The
+  // heading + note live in the route wrapper, OUTSIDE the surface's swappable body,
+  // so they persist across every upload phase (idle, validating, uploading,
+  // received, held, error) with exactly one `h1` and no duplicate accessible name —
+  // the surface no longer renders its own heading (see `renderGatedUpload`).
+  // Direct `#/upload` never visits a record surface, so the shared heading
+  // stylesheet from render.ts must be injected here or `.gw-context-heading`
+  // falls back to display:block and the h1 uses the browser default size.
+  ensureRecordStyle();
+  mount.replaceChildren();
+  // Keep the heading row in the same centered 44rem column as `.gw-up-surface`
+  // so the h1 lines up with the form (the old surface h2 sat inside that column).
+  const column = el('div', { class: 'gw-up-route', 'data-test': 'upload-route-column' });
+  column.append(contextualRouteHeading(UPLOAD_COPY.heading, 'upload-overview', 'upload'));
+  const surface = el('div', { 'data-test': 'upload-route-body' });
+  column.append(surface);
+  mount.append(column);
+  renderGatedUpload(surface, {
     transport: createHttpIntakeTransport(),
     constraints: DEFAULT_INTAKE_CONSTRAINTS,
     forcedPhase,
