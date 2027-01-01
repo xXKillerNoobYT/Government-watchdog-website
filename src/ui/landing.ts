@@ -60,23 +60,23 @@ function anonymousLandingEl(): HTMLElement {
 
   const mlSection = el(
     'section',
-    { class: 'gw-landing-expand', 'data-test': 'ml-section', hidden: 'hidden', 'aria-label': 'Login with a magic link' },
+    { id: 'gw-landing-login-form', class: 'gw-landing-expand', 'data-test': 'ml-section', hidden: 'hidden', 'aria-label': 'Login with a magic link' },
     [mlForm],
   );
   const waitlistSection = el(
     'section',
-    { class: 'gw-landing-expand', 'data-test': 'waitlist-section', hidden: 'hidden', 'aria-label': 'Sign up for updates' },
+    { id: 'gw-landing-signup-form', class: 'gw-landing-expand', 'data-test': 'waitlist-section', hidden: 'hidden', 'aria-label': 'Sign up for updates' },
     [waitlistForm],
   );
 
   const loginBtn = el(
     'button',
-    { class: 'gw-cta-primary', 'data-test': 'login-btn', type: 'button' },
+    { class: 'gw-cta-primary', 'data-test': 'login-btn', type: 'button', 'aria-expanded': 'false', 'aria-controls': mlSection.id },
     ['Login'],
   );
   const signupBtn = el(
     'button',
-    { class: 'gw-cta-secondary', 'data-test': 'signup-btn', type: 'button' },
+    { class: 'gw-cta-secondary', 'data-test': 'signup-btn', type: 'button', 'aria-expanded': 'false', 'aria-controls': waitlistSection.id },
     ['Sign up for updates'],
   );
 
@@ -85,14 +85,18 @@ function anonymousLandingEl(): HTMLElement {
   loginBtn.addEventListener('click', () => {
     const isOpen = !mlSection.hasAttribute('hidden');
     mlSection.toggleAttribute('hidden', isOpen);
+    loginBtn.setAttribute('aria-expanded', String(!isOpen));
     waitlistSection.setAttribute('hidden', '');
+    signupBtn.setAttribute('aria-expanded', 'false');
     if (!isOpen) (mlSection.querySelector('input') as HTMLInputElement | null)?.focus();
   });
 
   signupBtn.addEventListener('click', () => {
     const isOpen = !waitlistSection.hasAttribute('hidden');
     waitlistSection.toggleAttribute('hidden', isOpen);
+    signupBtn.setAttribute('aria-expanded', String(!isOpen));
     mlSection.setAttribute('hidden', '');
+    loginBtn.setAttribute('aria-expanded', 'false');
     if (!isOpen) (waitlistSection.querySelector('input') as HTMLInputElement | null)?.focus();
   });
 
@@ -201,12 +205,17 @@ export function renderGatedApp(
       'The full Government Watchdog app is reachable only once your beta access is approved.',
     ]),
   ]);
-  root.append(
+  // GOV-2262 — the gated states must expose one primary `main` landmark holding
+  // the single page heading, so keyboard/screen-reader users can jump directly
+  // to the gate content. The `main` carries no civic data: it holds only the
+  // gate block, the state panel, and the reviewer/back scaffolding.
+  const main = el('main', { class: 'gw-gated-app-main', 'data-test': 'gated-app-main' }, [
     block,
     gatePanelEl(gatePanelContent(access)),
     el('p', { class: 'gw-reviewer-hint gw-muted', 'data-test': 'reviewer-hint' }, [REVIEWER_HINT]),
     el('p', {}, [el('a', { class: 'gw-gate-action gw-gate-action-ghost', href: '#/', 'data-test': 'back-to-preview' }, ['← Back to preview'])]),
-  );
+  ]);
+  root.append(main);
 }
 
 export const LANDING_STYLE = `${GW_TOKENS}
