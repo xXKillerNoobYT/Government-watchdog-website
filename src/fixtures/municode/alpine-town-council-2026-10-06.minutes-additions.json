@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "meeting": {
+    "municipality": "Alpine, Wyoming",
+    "body": "Town Council",
+    "date": "2026-10-06",
+    "agendaUrl": "https://meetings.municode.com/adaHtmlDocument/index?cc=ALPINEWY&me=1bf1656cb32b4ee58f6a3e7d8a496a7f&ip=True"
+  },
+  "additions": [
+    {
+      "sectionNumber": 10,
+      "letter": "d",
+      "caption": "Resolution No. 2026-037 – A Resolution Requesting That Lincoln County Table Or Continue Consideration Of File 408 Ss 26, Alpine Gravel Pit Simple Subdivision, Pending Additional Review",
+      "evidence": {
+        "url": "https://www.alpinewy.gov/media/13616",
+        "sha256": "33f8d8be83e336d0f23d2d6278de2417768ecd2fd608925d61574928b8aa4730",
+        "pageCount": 13,
+        "captionPage": 5,
+        "additionPages": [1, 2],
+        "review": {
+          "status": "reviewed",
+          "runId": "GWD-303-MINUTES-01",
+          "reviewer": "website-owner-01a0c75c-cb6a-7a93-a7fe-4a5106e23189",
+          "scope": "caption-and-addition-only"
+        }
+      }
+    }
+  ]
+}
