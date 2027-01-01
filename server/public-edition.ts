@@ -2,6 +2,7 @@
 // and independent consumer have verified the exact bytes and current withdrawals.
 // This display mapper cannot confer approval or recover a cached edition.
 import { areas, type Area, type Board, type Edition, type Meeting, type Source } from '../src/ui/public-edition';
+import type { PostGroup } from './reviewed-posts';
 
 type Empty = { status: 'missing' | 'withdrawn' | 'unavailable' };
 export type ReadCurrentPublicEdition = () => Promise<Empty | { status: 'available'; edition: unknown }>;
@@ -48,7 +49,7 @@ function address(value: unknown) {
   return href;
 }
 
-function mapVerifiedEdition(value: unknown) {
+function mapVerifiedEdition(value: unknown, groups?: readonly PostGroup[]) {
   const data = fields(value, 'schemaVersion editionId verified areas boards meetings matters sourceVersions');
   requireValid(data.schemaVersion === 3);
   const ids = new Set<string>();
@@ -96,13 +97,21 @@ function mapVerifiedEdition(value: unknown) {
     matters.set(register(row.id), areaOf(row.areaId));
   }
   const versions = new Map<string, Row>();
+  const postIds = new Map<string, string[]>();
   for (const input of list(data.sourceVersions)) {
     const row = fields(input, 'id sourceId meetingId kind href platform issuer', 'posted channelId');
     register(row.sourceId);
     address(row.href);
-    versions.set(register(row.id), row);
+    const version = register(row.id);
+    versions.set(version, row);
+    if (groups && row.kind === 'post') {
+      const meeting = id(row.meetingId);
+      if (!postIds.has(meeting)) postIds.set(meeting, []);
+      postIds.get(meeting)!.push(version);
+    }
   }
   const referenced = new Set<string>();
+  const matched = new Set<PostGroup>();
   const meetings = list(data.meetings).map(input => {
     const row = fields(input, 'id revisionId boardId date title kind status sources changes gaps items', 'time');
     const meetingId = register(row.id);
@@ -168,20 +177,59 @@ function mapVerifiedEdition(value: unknown) {
       }
       return { date: text(change.date), text: description, sources };
     });
-    return { id: meetingId, revisionId: register(row.revisionId), boardId: board.id, title: text(row.title),
+    const revisionId = register(row.revisionId);
+    const notices: Source[] = [];
+    const cited = new Map<string, Source>();
+    for (const source of evidence(row.sources)) {
+      if (source.location.kind === 'post' && source.version) {
+        const prior = cited.get(source.version);
+        if (prior) {
+          if (prior.supports !== source.supports) prior.supports += ' · ' + source.supports;
+          continue;
+        }
+        cited.set(source.version, source);
+      }
+      notices.push(source);
+    }
+    const catalog = new Map<string, Source>();
+    if (groups) {
+      // The segmented catalog can include active posts without a direct
+      // citation. Validate them like citations, but never surface them on
+      // their own. Only an explicitly grouped copy of a cited notice qualifies.
+      for (const version of postIds.get(meetingId) ?? []) {
+        const [post] = evidence([{sourceVersionId:version, kind:'post',
+          supports:'Another posting of this announcement.'}]);
+        catalog.set(version, post);
+      }
+      for (const group of groups) {
+        if (group.meetingId !== meetingId) continue;
+        requireValid(group.meetingRevisionId === revisionId);
+        requireValid(group.sourceVersionIds.some(version => cited.has(version)));
+        matched.add(group);
+        for (const version of group.sourceVersionIds) {
+          const copy = catalog.get(version);
+          requireValid(copy);
+          const direct = cited.get(version);
+          if (!direct) notices.push(copy);
+          (direct ?? copy).crossPost = String(matched.size);
+        }
+      }
+    }
+    return { id: meetingId, revisionId, boardId: board.id, title: text(row.title),
       date: text(row.date), time: optionalText(row.time), kind: text(row.kind), status: status as Meeting['status'],
-      sources: evidence(row.sources), items, changes, gaps: list(row.gaps).map(text) };
+      sources: notices, items, changes, gaps: list(row.gaps).map(text) };
   });
   requireValid(referenced.size === versions.size);
+  requireValid(matched.size === (groups?.length ?? 0));
   return { editionId, verified: text(data.verified), channels: areaChannels, boards, meetings };
 }
 
-export async function readPublicView(readCurrent: ReadCurrentPublicEdition) {
+export async function readPublicView(readCurrent: ReadCurrentPublicEdition, groups?: readonly PostGroup[]) {
   try {
     const result = await readCurrent();
     if (result.status === 'available') {
       fields(result, 'status edition');
-      return { status: 'available' as const, edition: mapVerifiedEdition(result.edition) };
+      return { status: 'available' as const, edition: mapVerifiedEdition(result.edition, groups) };
     }
     fields(result, 'status');
     requireValid(['missing', 'withdrawn', 'unavailable'].includes(result.status));

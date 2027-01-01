@@ -82,7 +82,11 @@ function notice(meeting: Meeting, area: Area, view: View): HTMLElement {
     heading,
     el('p', [meeting.date, meeting.time].filter(Boolean).join(' · ')),
   );
-  if (!meeting.items.length && !meeting.gaps.length) {
+  if (!meeting.items.length && meeting.status === 'Announced') {
+    if (!meeting.gaps.includes('Agenda not yet located')) {
+      article.append(el('p', 'Agenda not yet located', 'wd-gap'));
+    }
+  } else if (!meeting.items.length && !meeting.gaps.length && meeting.status !== 'Cancelled') {
     article.append(el('p', 'No agenda items available here.', 'wd-gap'));
   }
   for (const gap of meeting.gaps) article.append(el('p', gap, 'wd-gap'));

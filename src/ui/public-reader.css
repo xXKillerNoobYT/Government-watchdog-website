@@ -78,6 +78,24 @@ body:has(.wd-reader) { margin: 0; }
 .wd-sources small, .wd-sources span { display: block; }
 .wd-sources small { font-size: .9rem; color: #465b61; }
 .wd-sources a { font-weight: 700; }
+.wd-postings {
+  margin-block: 1rem;
+  padding: .9rem clamp(.75rem, 2vw, 1.3rem) .35rem;
+  border-top: 3px solid var(--press);
+  background: #edf4ef;
+  overflow-wrap: anywhere;
+}
+.wd-postings h4 { margin: 0; font: 700 1.24rem/1.25 Newsreader, Georgia, serif; }
+.wd-postings p { margin: .35rem 0 .85rem; font-size: .94rem; }
+.wd-postings li { min-width: 0; }
+.wd-postings a { display: inline-block; max-width: 100%; min-height: 44px; padding-block: .6rem; }
+@media (min-width: 52rem) {
+  .wd-rows .wd-postings ul, main > .wd-sources .wd-postings ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+    column-gap: 1.5rem;
+  }
+}
 .wd-story .wd-outcome h2 { font-size: 1.3rem; }
 @media (max-width: 42rem) {
   .wd-reader nav:first-child a:first-child { flex-basis: 100%; }

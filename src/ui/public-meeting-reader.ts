@@ -75,7 +75,11 @@ function meetingPage(main: HTMLElement, view: View, board: Board, meeting: Meeti
   }
   main.append(el('h2', 'Agenda'));
   if (!meeting.items.length) {
-    main.append(el('p', meeting.status === 'Announced' ? 'Agenda not yet located' : 'No reviewed agenda items available.', 'wd-gap'));
+    if (meeting.status === 'Announced') {
+      if (!meeting.gaps.includes('Agenda not yet located')) main.append(el('p', 'Agenda not yet located', 'wd-gap'));
+    } else if (meeting.status !== 'Cancelled') {
+      main.append(el('p', 'No reviewed agenda items available.', 'wd-gap'));
+    }
     return;
   }
   const entries = el('div', undefined, view === 'kanban' ? 'wd-grid' : 'wd-rows');

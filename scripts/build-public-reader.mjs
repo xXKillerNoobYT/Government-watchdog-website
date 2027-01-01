@@ -21,7 +21,7 @@ const client = new Set(['reader-entry/index.html','reader-entry/main.ts','src/ui
   'src/ui/info-note.ts','src/ui/public-landing.ts','src/ui/tokens.ts','src/ui/public-edition.ts',
   'src/ui/public-sources.ts','src/ui/public-meeting-reader.ts','src/ui/public-reader.css','src/ui/public-discovery.ts']);
 const server = new Set(['server/current-history.ts','server/public-edition.ts','server/approved-read.sql',
-  'server/public-history-worker.ts','src/ui/public-edition.ts']);
+  'server/public-history-worker.ts','server/reviewed-posts.ts','src/ui/public-edition.ts']);
 
 async function compile(isServer) {
   const allowed = isServer ? server : client;

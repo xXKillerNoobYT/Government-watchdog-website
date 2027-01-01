@@ -1,5 +1,6 @@
 import readSql from './approved-read.sql?raw';
 import { readPublicView } from './public-edition';
+import { reviewedPosts, type PostReview, type PostGroup } from './reviewed-posts';
 
 // Only a qualified, server-side source may supply these pins. An approval
 // attests the exact C1 partitions, including their record and source reviews.
@@ -7,6 +8,7 @@ import { readPublicView } from './public-edition';
 export type Approval = {
   generation: number; indexSha: string | null;
   sequence: number; checkpointSha: string;
+  postReviews?: PostReview[];
 };
 export type CurrentApproval = () => Promise<Approval | null>;
 interface Statement { bind(...values: (number | string | null)[]): Statement }
@@ -24,7 +26,7 @@ type Entry = {
 };
 type Part = {
   schemaVersion: number; editionId: string; verified: string;
-  areas: Named[]; boards: Named[]; matters: Named[]; sourceVersions: Named[];
+  areas: Named[]; boards: Named[]; matters: Named[]; sourceVersions: (Named & {kind: string})[];
   meetings: (Named & {date: string; revisionId: string; items: (Named & {revisionId: string})[]})[];
 };
 type Named = {id: string};
@@ -56,7 +58,9 @@ async function pins(get: CurrentApproval) {
     (generation === 0 ? indexSha === null : typeof indexSha === 'string' && digestPattern.test(indexSha)));
   check(Number.isSafeInteger(sequence) && sequence >= 0 && typeof checkpointSha === 'string' &&
     (sequence === 0 ? checkpointSha === genesis : digestPattern.test(checkpointSha)));
-  return { generation, indexSha, sequence, checkpointSha };
+  // A caller may refresh its approvals in place during an asynchronous read.
+  // Capture the initial projection independently of the required second one.
+  return { generation, indexSha, sequence, checkpointSha, postReviews: structuredClone(value.postReviews) };
 }
 
 async function snapshot(db: HistoryDatabase, pin: Approval) {
@@ -115,6 +119,8 @@ async function assemble(first: Ready, pin: Approval) {
     entries.length === index.segmentCount && entries.length === first.parts.length);
   check(await digest(encoder.encode(JSON.stringify(entries))) === index.manifestSha256);
   const segments: Part[] = [];
+  const reviews = reviewedPosts(pin, first.parts.map(part => part.sha));
+  const combinedGroups: PostGroup[] = [];
   let total = 0;
   let count = 0;
   let prior = '';
@@ -125,7 +131,15 @@ async function assemble(first: Ready, pin: Approval) {
     const wire: Part = JSON.parse(decoder.decode(part.data));
     // Validate within a partition first. A missing reference must never be
     // satisfied by a different partition during assembly.
-    check((await readPublicView(async () => ({status:'available',edition:wire}))).status === 'available');
+    const groups = reviews.get(part.sha) ?? [];
+    const bindings = pin.postReviews?.find(review => review.partitionSha === part.sha)?.issuers;
+    if (bindings?.length) {
+      const posts = new Set(wire.sourceVersions.filter(v => v.kind === 'post').map(v => v.id));
+      check(bindings.every(binding => posts.has(binding.source_version_id)));
+    }
+    const local = await readPublicView(async () => ({status:'available',edition:wire}), groups);
+    check(local.status === 'available');
+    combinedGroups.push(...groups);
     check(wire.editionId === entry.editionId && wire.meetings.length === entry.meetings);
     const tokens = wire.sourceVersions.map(v => v.id);
     const dates: string[][] = [];
@@ -155,7 +169,7 @@ async function assemble(first: Ready, pin: Approval) {
     matters:mergeDirectory(segments.map(p => p.matters)), meetings,
     sourceVersions:segments.flatMap(p => p.sourceVersions),
   };
-  return readPublicView(async () => ({status:'available',edition:combined}));
+  return readPublicView(async () => ({status:'available',edition:combined}), combinedGroups);
 }
 
 const empty = (status: string) => Response.json({status}, {

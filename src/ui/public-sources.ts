@@ -50,15 +50,39 @@ export function sourceList(sources: readonly Source[]): HTMLElement {
   if (!sources.length) return el('p', 'No verified source available.', 'wd-gap');
   const section = el('section', undefined, 'wd-sources');
   section.append(el('h3', 'Verified sources'));
-  const list = el('ul');
-  for (const source of sources) {
+  function posting(source: Source) {
     const item = el('li');
-    item.append(citation(source), el('small', [
+    const destination = citation(source);
+    item.append(destination, el('small', [
       source.issuer, source.account, source.posted, source.version,
     ].filter(Boolean).join(' · ')), el('span', source.supports));
-    if (source.crossPost) item.append(el('small', 'Cross-post · ' + source.crossPost));
-    list.append(item);
+    if (destination.tagName === 'A') {
+      destination.setAttribute('aria-label', [destination.textContent, source.issuer,
+        source.account, source.posted, source.version].filter(Boolean).join(' · '));
+    }
+    return item;
   }
-  section.append(list);
+  const seen = new Set<string>();
+  let singles: HTMLElement | undefined;
+  for (const source of sources) {
+    if (!source.crossPost) {
+      if (!singles) {
+        singles = el('ul');
+        section.append(singles);
+      }
+      singles.append(posting(source));
+      continue;
+    }
+    if (seen.has(source.crossPost)) continue;
+    seen.add(source.crossPost);
+    const copies = sources.filter(s => s.crossPost === source.crossPost);
+    const group = el('section', undefined, 'wd-postings');
+    const title = el('h4', 'One announcement · ' + copies.length + ' postings');
+    const list = el('ul');
+    list.append(...copies.map(posting));
+    group.append(title, el('p', 'One issuer shared these copies. They do not independently confirm one another.'), list);
+    section.append(group);
+    singles = undefined;
+  }
   return section;
 }
