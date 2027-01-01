@@ -128,6 +128,11 @@ export const PUBLIC_LOCAL_MODULES = new Set([
   '/src/ui/fonts.ts',
   '/src/ui/info-note.ts',
   '/src/ui/public-landing.ts',
+  '/src/ui/public-edition.ts',
+  '/src/ui/public-meeting-reader.ts',
+  '/src/ui/public-discovery.ts',
+  '/src/ui/public-sources.ts',
+  '/src/ui/public-reader.css',
   '/src/ui/tokens.ts',
 ]);
 

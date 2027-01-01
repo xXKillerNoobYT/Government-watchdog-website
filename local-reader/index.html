@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="gw-build-lane" content="public-free" />
+    <title>Government Watchdog — Alpine Free Preview · Local reader</title>
+    <style>
+      body { margin: 0; background: #fbf7eb; color: #172c35; }
+      .preview { display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+        gap: .25rem 1.5rem; background: #183939; color: white; padding: .5rem 1rem;
+        font: 600 1rem/1.5 system-ui, sans-serif; }
+      .preview button { border: 1px solid currentColor; background: transparent; cursor: pointer;
+        font: inherit; color: inherit; padding: .5rem .75rem; min-height: 44px; }
+      .preview button:focus-visible { outline: 3px solid #ffce70; outline-offset: 3px; }
+    </style>
+  </head>
+  <body>
+    <aside class="preview">Local preview · Synthetic records
+      <button type="button" id="refresh" hidden>Check for updates</button>
+    </aside>
+    <div id="app" aria-live="polite"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
