@@ -94,10 +94,11 @@ export function renderPublicLanding(root: HTMLElement): void {
     el('p', { class: 'gw-public-kicker' }, ['ALPINE · LINCOLN COUNTY · WYOMING']),
     el('h1', {}, ['A fast, source-first look at local government']),
     el('p', { class: 'gw-public-deck' }, [
-      'Government Watchdog is preparing a plain-language public view of meetings, decisions, records, and corrections—without presenting private review material or design samples as civic fact.',
+      'Browse Alpine, Sandy City and Anchorage. Follow a meeting from the first notice to the original agenda, minutes and recorded decisions as reviewed records become available.',
     ]),
     el('div', { class: 'gw-public-hero-actions' }, [
-      el('a', { class: 'gw-public-primary', href: '#status' }, ['See current availability']),
+      el('a', { class: 'gw-public-primary', href: '#/meetings/simple' }, ['Browse meetings']),
+      el('a', { class: 'gw-public-secondary', href: '#status' }, ['See current availability']),
       el('a', { class: 'gw-public-secondary', href: '#advanced' }, ['Preview Advanced tools']),
     ]),
   ]);
